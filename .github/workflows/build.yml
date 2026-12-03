@@ -81,9 +81,9 @@ jobs:
           import android.os.Looper
           import android.os.StatFs
           import android.provider.Settings
-          import android.view.Gravity
           import android.view.View
           import android.widget.Button
+          import android.widget.CheckBox
           import android.widget.LinearLayout
           import android.widget.ProgressBar
           import android.widget.ScrollView
@@ -97,13 +97,20 @@ jobs:
               private val hijau = Color.parseColor("#2E7D32")
               private val biru = Color.parseColor("#1565C0")
               private val merah = Color.parseColor("#C62828")
+              private val abu = Color.parseColor("#546E7A")
 
               private lateinit var tvPenyimpanan: TextView
               private lateinit var bar: ProgressBar
               private lateinit var tvHasil: TextView
+              private lateinit var cbApk: CheckBox
+              private lateinit var btnDaftar: Button
+              private lateinit var tvDaftar: TextView
               private lateinit var btnHapus: Button
               private lateinit var tvRam: TextView
-              private var sampah: List<File> = emptyList()
+
+              private var sampahUmum: List<File> = emptyList()
+              private var daftarApk: List<File> = emptyList()
+              private val ukuranFile = HashMap<File, Long>()
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
@@ -116,7 +123,6 @@ jobs:
                   isi.addView(teks("Pembersih HP", 32f, Color.parseColor("#1B5E20"), true))
                   isi.addView(teks("Mudah, tinggal tekan tombol", 18f, Color.DKGRAY, false))
 
-                  // Kartu penyimpanan
                   val kartu = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
                       background = bulat(Color.WHITE, 24f)
@@ -136,16 +142,38 @@ jobs:
                   kartu.addView(tvPenyimpanan)
                   isi.addView(kartu)
 
-                  // Tombol 1: bersihkan sampah
-                  isi.addView(tombol("🧹  Bersihkan Sampah", hijau) { periksaSampah() })
+                  // Bersihkan sampah
+                  isi.addView(tombol("🧹  Bersihkan Sampah", hijau, 84) { periksaSampah() })
                   tvHasil = teks("", 20f, Color.BLACK, false)
                   isi.addView(tvHasil)
-                  btnHapus = tombol("Hapus Sekarang", merah) { hapusSampah() }
+
+                  cbApk = CheckBox(this).apply {
+                      textSize = 18f
+                      setTextColor(Color.BLACK)
+                      visibility = View.GONE
+                      setPadding(dp(8), dp(12), dp(8), dp(12))
+                      setOnCheckedChangeListener { _, _ -> tampilkanHasil() }
+                  }
+                  isi.addView(cbApk)
+
+                  btnDaftar = tombol("📋  Lihat daftar file", abu, 64) { gantiDaftar() }
+                  btnDaftar.visibility = View.GONE
+                  isi.addView(btnDaftar)
+
+                  tvDaftar = teks("", 16f, Color.BLACK, false).apply {
+                      visibility = View.GONE
+                      background = bulat(Color.WHITE, 16f)
+                      setPadding(dp(16), dp(16), dp(16), dp(16))
+                      layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }
+                  }
+                  isi.addView(tvDaftar)
+
+                  btnHapus = tombol("Hapus Sekarang", merah, 84) { hapusSampah() }
                   btnHapus.visibility = View.GONE
                   isi.addView(btnHapus)
 
-                  // Tombol 2: percepat HP
-                  isi.addView(tombol("⚡  Percepat HP", biru) { percepat() })
+                  // Percepat HP
+                  isi.addView(tombol("⚡  Percepat HP", biru, 84) { percepat() })
                   tvRam = teks("", 20f, Color.BLACK, false)
                   isi.addView(tvRam)
 
@@ -192,60 +220,133 @@ jobs:
                   if (!punyaIzin()) { mintaIzin(); return }
                   tvHasil.text = "Sedang memeriksa... mohon tunggu"
                   btnHapus.visibility = View.GONE
+                  btnDaftar.visibility = View.GONE
+                  tvDaftar.visibility = View.GONE
+                  cbApk.visibility = View.GONE
                   thread {
-                      val daftar = cariSampah()
-                      val total = daftar.sumOf { ukuran(it) }
+                      val umum = mutableListOf<File>()
+                      val apk = mutableListOf<File>()
+                      cacheDir.listFiles()?.let { umum.addAll(it) }
+                      externalCacheDir?.listFiles()?.let { umum.addAll(it) }
+                      jelajah(Environment.getExternalStorageDirectory(), umum, apk, 0)
+                      val peta = HashMap<File, Long>()
+                      for (f in umum + apk) peta[f] = ukuran(f)
                       runOnUiThread {
-                          sampah = daftar
-                          if (total <= 0L) {
-                              tvHasil.text = "HP sudah bersih 👍"
-                          } else {
-                              tvHasil.text = "Ditemukan sampah ${format(total)}.\nTekan tombol merah untuk menghapus."
-                              btnHapus.visibility = View.VISIBLE
-                          }
+                          sampahUmum = umum
+                          daftarApk = apk
+                          ukuranFile.clear()
+                          ukuranFile.putAll(peta)
+                          cbApk.isChecked = false
+                          tampilkanHasil()
                       }
                   }
               }
 
+              private fun terpilih(): List<File> =
+                  if (cbApk.visibility == View.VISIBLE && cbApk.isChecked) sampahUmum + daftarApk else sampahUmum
+
+              private fun tampilkanHasil() {
+                  if (daftarApk.isNotEmpty()) {
+                      val ukApk = daftarApk.sumOf { ukuranFile[it] ?: 0L }
+                      cbApk.text = "Ikut hapus file APK di folder Download (${daftarApk.size} file, ${format(ukApk)})"
+                      cbApk.visibility = View.VISIBLE
+                  } else {
+                      cbApk.visibility = View.GONE
+                  }
+
+                  val dipilih = terpilih()
+                  if (sampahUmum.isEmpty() && daftarApk.isEmpty()) {
+                      tvHasil.text = "HP sudah bersih 👍"
+                      btnHapus.visibility = View.GONE
+                      btnDaftar.visibility = View.GONE
+                      tvDaftar.visibility = View.GONE
+                      return
+                  }
+                  if (dipilih.isEmpty()) {
+                      tvHasil.text = "Tidak ada sampah biasa.\nAda file APK di folder Download. Centang kotak di bawah kalau ingin ikut dihapus."
+                      btnHapus.visibility = View.GONE
+                      btnDaftar.visibility = View.GONE
+                      tvDaftar.visibility = View.GONE
+                      return
+                  }
+                  val total = dipilih.sumOf { ukuranFile[it] ?: 0L }
+                  tvHasil.text = "Ditemukan sampah ${format(total)} (${dipilih.size} item).\nLihat daftarnya dulu, lalu tekan tombol merah untuk menghapus."
+                  btnHapus.visibility = View.VISIBLE
+                  btnDaftar.visibility = View.VISIBLE
+                  if (tvDaftar.visibility == View.VISIBLE) tvDaftar.text = isiDaftar()
+              }
+
+              private fun gantiDaftar() {
+                  if (tvDaftar.visibility == View.VISIBLE) {
+                      tvDaftar.visibility = View.GONE
+                      btnDaftar.text = "📋  Lihat daftar file"
+                  } else {
+                      tvDaftar.text = isiDaftar()
+                      tvDaftar.visibility = View.VISIBLE
+                      btnDaftar.text = "Tutup daftar"
+                  }
+              }
+
+              private fun isiDaftar(): String {
+                  val akar = Environment.getExternalStorageDirectory().absolutePath
+                  val urut = terpilih().sortedByDescending { ukuranFile[it] ?: 0L }
+                  val sb = StringBuilder()
+                  for (f in urut.take(40)) {
+                      val p = f.absolutePath
+                      val lokasi = when {
+                          p.startsWith(cacheDir.absolutePath) -> "(cache) ${f.name}"
+                          externalCacheDir != null && p.startsWith(externalCacheDir!!.absolutePath) -> "(cache) ${f.name}"
+                          p.startsWith(akar) -> p.removePrefix(akar).trimStart('/')
+                          else -> p
+                      }
+                      sb.append("• ").append(lokasi).append("  —  ").append(format(ukuranFile[f] ?: 0L)).append("\n")
+                  }
+                  if (urut.size > 40) sb.append("...dan ${urut.size - 40} item lainnya")
+                  return sb.toString().trimEnd()
+              }
+
               private fun hapusSampah() {
+                  val target = terpilih()
                   btnHapus.visibility = View.GONE
+                  btnDaftar.visibility = View.GONE
+                  tvDaftar.visibility = View.GONE
+                  cbApk.visibility = View.GONE
                   tvHasil.text = "Sedang membersihkan..."
                   thread {
                       var bebas = 0L
-                      for (f in sampah) {
-                          bebas += ukuran(f)
-                          f.deleteRecursively()
+                      var gagal = 0
+                      for (f in target) {
+                          val u = ukuranFile[f] ?: 0L
+                          if (f.deleteRecursively()) bebas += u else gagal++
                       }
-                      sampah = emptyList()
+                      sampahUmum = emptyList()
+                      daftarApk = emptyList()
+                      ukuranFile.clear()
                       runOnUiThread {
-                          tvHasil.text = "Selesai! ✅\nHP jadi lega ${format(bebas)}."
+                          var pesan = "Selesai! ✅\nHP jadi lega ${format(bebas)}."
+                          if (gagal > 0) pesan += "\n($gagal item tidak bisa dihapus)"
+                          tvHasil.text = pesan
                           perbaruiPenyimpanan()
                       }
                   }
               }
 
-              private fun cariSampah(): List<File> {
-                  val hasil = mutableListOf<File>()
-                  cacheDir.listFiles()?.let { hasil.addAll(it) }
-                  externalCacheDir?.listFiles()?.let { hasil.addAll(it) }
-                  jelajah(Environment.getExternalStorageDirectory(), hasil, 0)
-                  return hasil
-              }
-
-              private fun jelajah(dir: File, keluar: MutableList<File>, kedalaman: Int) {
+              private fun jelajah(dir: File, umum: MutableList<File>, apk: MutableList<File>, kedalaman: Int) {
                   if (kedalaman > 6) return
                   val isi = dir.listFiles() ?: return
                   for (f in isi) {
                       val nama = f.name.lowercase(Locale.ROOT)
                       if (f.isDirectory) {
                           if (kedalaman == 0 && nama == "android") continue
-                          if (nama == ".thumbnails") keluar.add(f) else jelajah(f, keluar, kedalaman + 1)
+                          if (nama == ".thumbnails") umum.add(f) else jelajah(f, umum, apk, kedalaman + 1)
                       } else {
                           val akhiran = nama.substringAfterLast('.', "")
                           val diUnduhan = f.parentFile?.name?.lowercase(Locale.ROOT) == "download"
-                          if (akhiran == "tmp" || akhiran == "temp" || akhiran == "log" ||
-                              (akhiran == "apk" && diUnduhan)
-                          ) keluar.add(f)
+                          if (akhiran == "tmp" || akhiran == "temp" || akhiran == "log") {
+                              umum.add(f)
+                          } else if (akhiran == "apk" && diUnduhan) {
+                              apk.add(f)
+                          }
                       }
                   }
               }
@@ -293,20 +394,23 @@ jobs:
                   setPadding(0, dp(8), 0, dp(4))
               }
 
-              private fun tombol(t: String, warna: Int, aksi: () -> Unit) = Button(this).apply {
+              private fun tombol(t: String, warna: Int, tinggi: Int, aksi: () -> Unit) = Button(this).apply {
                   text = t
-                  textSize = 22f
+                  textSize = if (tinggi >= 80) 22f else 18f
                   isAllCaps = false
                   typeface = Typeface.DEFAULT_BOLD
                   setTextColor(Color.WHITE)
                   background = bulat(warna, 24f)
-                  layoutParams = LinearLayout.LayoutParams(-1, dp(84)).apply { topMargin = dp(24) }
+                  layoutParams = LinearLayout.LayoutParams(-1, dp(tinggi)).apply { topMargin = dp(20) }
                   setOnClickListener { aksi() }
               }
 
-              private fun format(b: Long): String =
-                  if (b >= 1L shl 30) String.format(Locale.US, "%.1f GB", b / 1073741824.0)
-                  else String.format(Locale.US, "%.0f MB", b / 1048576.0)
+              private fun format(b: Long): String = when {
+                  b >= 1L shl 30 -> String.format(Locale.US, "%.1f GB", b / 1073741824.0)
+                  b >= 1L shl 20 -> String.format(Locale.US, "%.1f MB", b / 1048576.0)
+                  b >= 1L shl 10 -> String.format(Locale.US, "%.0f KB", b / 1024.0)
+                  else -> "$b B"
+              }
           }
           __SELESAI__
           mkdir -p app/src/main/res/drawable
