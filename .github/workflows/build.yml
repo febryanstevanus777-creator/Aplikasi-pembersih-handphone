@@ -1,0 +1,393 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Buat proyek
+        run: |
+          mkdir -p app
+          cat > app/build.gradle.kts <<'__SELESAI__'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.ibu.pembersih"
+              compileSdk = 34
+              defaultConfig {
+                  applicationId = "com.ibu.pembersih"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          __SELESAI__
+          mkdir -p app/src/main
+          cat > app/src/main/AndroidManifest.xml <<'__SELESAI__'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+              <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+              <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
+              <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+
+              <application
+                  android:icon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher_round"
+                  android:label="Pembersih HP"
+                  android:requestLegacyExternalStorage="true"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          __SELESAI__
+          mkdir -p app/src/main/java/com/ibu/pembersih
+          cat > app/src/main/java/com/ibu/pembersih/MainActivity.kt <<'__SELESAI__'
+          package com.ibu.pembersih
+
+          import android.Manifest
+          import android.app.Activity
+          import android.app.ActivityManager
+          import android.content.Intent
+          import android.content.pm.ApplicationInfo
+          import android.content.pm.PackageManager
+          import android.graphics.Color
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Bundle
+          import android.os.Environment
+          import android.os.Handler
+          import android.os.Looper
+          import android.os.StatFs
+          import android.provider.Settings
+          import android.view.Gravity
+          import android.view.View
+          import android.widget.Button
+          import android.widget.LinearLayout
+          import android.widget.ProgressBar
+          import android.widget.ScrollView
+          import android.widget.TextView
+          import java.io.File
+          import java.util.Locale
+          import kotlin.concurrent.thread
+
+          class MainActivity : Activity() {
+
+              private val hijau = Color.parseColor("#2E7D32")
+              private val biru = Color.parseColor("#1565C0")
+              private val merah = Color.parseColor("#C62828")
+
+              private lateinit var tvPenyimpanan: TextView
+              private lateinit var bar: ProgressBar
+              private lateinit var tvHasil: TextView
+              private lateinit var btnHapus: Button
+              private lateinit var tvRam: TextView
+              private var sampah: List<File> = emptyList()
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+
+                  val isi = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(20), dp(28), dp(20), dp(28))
+                  }
+
+                  isi.addView(teks("Pembersih HP", 32f, Color.parseColor("#1B5E20"), true))
+                  isi.addView(teks("Mudah, tinggal tekan tombol", 18f, Color.DKGRAY, false))
+
+                  // Kartu penyimpanan
+                  val kartu = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      background = bulat(Color.WHITE, 24f)
+                      setPadding(dp(20), dp(20), dp(20), dp(20))
+                      elevation = dp(4).toFloat()
+                  }
+                  val lpKartu = LinearLayout.LayoutParams(-1, -2)
+                  lpKartu.topMargin = dp(20)
+                  kartu.layoutParams = lpKartu
+                  kartu.addView(teks("Ruang penyimpanan HP", 20f, Color.BLACK, true))
+                  bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                      max = 100
+                      layoutParams = LinearLayout.LayoutParams(-1, dp(24)).apply { topMargin = dp(12) }
+                  }
+                  kartu.addView(bar)
+                  tvPenyimpanan = teks("", 20f, Color.DKGRAY, false)
+                  kartu.addView(tvPenyimpanan)
+                  isi.addView(kartu)
+
+                  // Tombol 1: bersihkan sampah
+                  isi.addView(tombol("🧹  Bersihkan Sampah", hijau) { periksaSampah() })
+                  tvHasil = teks("", 20f, Color.BLACK, false)
+                  isi.addView(tvHasil)
+                  btnHapus = tombol("Hapus Sekarang", merah) { hapusSampah() }
+                  btnHapus.visibility = View.GONE
+                  isi.addView(btnHapus)
+
+                  // Tombol 2: percepat HP
+                  isi.addView(tombol("⚡  Percepat HP", biru) { percepat() })
+                  tvRam = teks("", 20f, Color.BLACK, false)
+                  isi.addView(tvRam)
+
+                  val scroll = ScrollView(this).apply {
+                      setBackgroundColor(Color.parseColor("#F1F8E9"))
+                      addView(isi)
+                  }
+                  setContentView(scroll)
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  perbaruiPenyimpanan()
+              }
+
+              // ---------- Penyimpanan ----------
+              private fun perbaruiPenyimpanan() {
+                  val s = StatFs(Environment.getDataDirectory().path)
+                  val total = s.totalBytes
+                  val kosong = s.availableBytes
+                  val terpakai = total - kosong
+                  bar.progress = ((terpakai * 100) / total).toInt()
+                  tvPenyimpanan.text = "Terpakai ${format(terpakai)} dari ${format(total)}\nSisa kosong: ${format(kosong)}"
+              }
+
+              // ---------- Izin ----------
+              private fun punyaIzin(): Boolean =
+                  if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
+                  else checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+
+              private fun mintaIzin() {
+                  tvHasil.text = "Tolong izinkan aplikasi ini, lalu tekan tombol \"Bersihkan Sampah\" lagi."
+                  if (Build.VERSION.SDK_INT >= 30) {
+                      val i = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
+                      i.data = Uri.parse("package:$packageName")
+                      startActivity(i)
+                  } else {
+                      requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 1)
+                  }
+              }
+
+              // ---------- Bersihkan sampah ----------
+              private fun periksaSampah() {
+                  if (!punyaIzin()) { mintaIzin(); return }
+                  tvHasil.text = "Sedang memeriksa... mohon tunggu"
+                  btnHapus.visibility = View.GONE
+                  thread {
+                      val daftar = cariSampah()
+                      val total = daftar.sumOf { ukuran(it) }
+                      runOnUiThread {
+                          sampah = daftar
+                          if (total <= 0L) {
+                              tvHasil.text = "HP sudah bersih 👍"
+                          } else {
+                              tvHasil.text = "Ditemukan sampah ${format(total)}.\nTekan tombol merah untuk menghapus."
+                              btnHapus.visibility = View.VISIBLE
+                          }
+                      }
+                  }
+              }
+
+              private fun hapusSampah() {
+                  btnHapus.visibility = View.GONE
+                  tvHasil.text = "Sedang membersihkan..."
+                  thread {
+                      var bebas = 0L
+                      for (f in sampah) {
+                          bebas += ukuran(f)
+                          f.deleteRecursively()
+                      }
+                      sampah = emptyList()
+                      runOnUiThread {
+                          tvHasil.text = "Selesai! ✅\nHP jadi lega ${format(bebas)}."
+                          perbaruiPenyimpanan()
+                      }
+                  }
+              }
+
+              private fun cariSampah(): List<File> {
+                  val hasil = mutableListOf<File>()
+                  cacheDir.listFiles()?.let { hasil.addAll(it) }
+                  externalCacheDir?.listFiles()?.let { hasil.addAll(it) }
+                  jelajah(Environment.getExternalStorageDirectory(), hasil, 0)
+                  return hasil
+              }
+
+              private fun jelajah(dir: File, keluar: MutableList<File>, kedalaman: Int) {
+                  if (kedalaman > 6) return
+                  val isi = dir.listFiles() ?: return
+                  for (f in isi) {
+                      val nama = f.name.lowercase(Locale.ROOT)
+                      if (f.isDirectory) {
+                          if (kedalaman == 0 && nama == "android") continue
+                          if (nama == ".thumbnails") keluar.add(f) else jelajah(f, keluar, kedalaman + 1)
+                      } else {
+                          val akhiran = nama.substringAfterLast('.', "")
+                          val diUnduhan = f.parentFile?.name?.lowercase(Locale.ROOT) == "download"
+                          if (akhiran == "tmp" || akhiran == "temp" || akhiran == "log" ||
+                              (akhiran == "apk" && diUnduhan)
+                          ) keluar.add(f)
+                      }
+                  }
+              }
+
+              private fun ukuran(f: File): Long =
+                  if (f.isFile) f.length() else f.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+
+              // ---------- Percepat HP ----------
+              private fun percepat() {
+                  val am = getSystemService(ACTIVITY_SERVICE) as ActivityManager
+                  val sebelum = ramKosong(am)
+                  tvRam.text = "Sedang mempercepat..."
+                  thread {
+                      for (app in packageManager.getInstalledApplications(0)) {
+                          if (app.packageName != packageName && (app.flags and ApplicationInfo.FLAG_SYSTEM) == 0) {
+                              am.killBackgroundProcesses(app.packageName)
+                          }
+                      }
+                      Handler(Looper.getMainLooper()).postDelayed({
+                          val sesudah = ramKosong(am)
+                          tvRam.text = "Selesai! ✅\nMemori kosong: ${format(sebelum)} → ${format(sesudah)}"
+                      }, 1500)
+                  }
+              }
+
+              private fun ramKosong(am: ActivityManager): Long {
+                  val mi = ActivityManager.MemoryInfo()
+                  am.getMemoryInfo(mi)
+                  return mi.availMem
+              }
+
+              // ---------- Tampilan ----------
+              private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+              private fun bulat(warna: Int, r: Float) = GradientDrawable().apply {
+                  setColor(warna)
+                  cornerRadius = r * resources.displayMetrics.density
+              }
+
+              private fun teks(t: String, ukuran: Float, warna: Int, tebal: Boolean) = TextView(this).apply {
+                  text = t
+                  textSize = ukuran
+                  setTextColor(warna)
+                  if (tebal) typeface = Typeface.DEFAULT_BOLD
+                  setPadding(0, dp(8), 0, dp(4))
+              }
+
+              private fun tombol(t: String, warna: Int, aksi: () -> Unit) = Button(this).apply {
+                  text = t
+                  textSize = 22f
+                  isAllCaps = false
+                  typeface = Typeface.DEFAULT_BOLD
+                  setTextColor(Color.WHITE)
+                  background = bulat(warna, 24f)
+                  layoutParams = LinearLayout.LayoutParams(-1, dp(84)).apply { topMargin = dp(24) }
+                  setOnClickListener { aksi() }
+              }
+
+              private fun format(b: Long): String =
+                  if (b >= 1L shl 30) String.format(Locale.US, "%.1f GB", b / 1073741824.0)
+                  else String.format(Locale.US, "%.0f MB", b / 1048576.0)
+          }
+          __SELESAI__
+          mkdir -p app/src/main/res/drawable
+          cat > app/src/main/res/drawable/ic_launcher_foreground.xml <<'__SELESAI__'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:fillColor="#FFFFFF"
+                  android:pathData="M24,54 a30,30 0 1,0 60,0 a30,30 0 1,0 -60,0 Z" />
+              <group
+                  android:translateX="54"
+                  android:translateY="55"
+                  android:rotation="35"
+                  android:scaleX="0.6"
+                  android:scaleY="0.6">
+                  <path
+                      android:pathData="M0,-28 L0,5"
+                      android:strokeColor="#00695C"
+                      android:strokeWidth="5"
+                      android:strokeLineCap="round" />
+                  <path
+                      android:fillColor="#FFB300"
+                      android:pathData="M-7,6 H7 L13,30 H-13 Z" />
+                  <path
+                      android:fillColor="#5D4037"
+                      android:pathData="M-6,3 H6 A2,2 0 0 1 8,5 V7 A2,2 0 0 1 6,9 H-6 A2,2 0 0 1 -8,7 V5 A2,2 0 0 1 -6,3 Z" />
+                  <path
+                      android:pathData="M-5,12 V29 M0,12 V30 M5,12 V29"
+                      android:strokeColor="#E65100"
+                      android:strokeWidth="1.8" />
+              </group>
+          </vector>
+          __SELESAI__
+          mkdir -p app/src/main/res/mipmap-anydpi-v26
+          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'__SELESAI__'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_launcher_background" />
+              <foreground android:drawable="@drawable/ic_launcher_foreground" />
+          </adaptive-icon>
+          __SELESAI__
+          mkdir -p app/src/main/res/mipmap-anydpi-v26
+          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml <<'__SELESAI__'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_launcher_background" />
+              <foreground android:drawable="@drawable/ic_launcher_foreground" />
+          </adaptive-icon>
+          __SELESAI__
+          mkdir -p app/src/main/res/values
+          cat > app/src/main/res/values/colors.xml <<'__SELESAI__'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_launcher_background">#00897B</color>
+          </resources>
+          __SELESAI__
+          cat > build.gradle.kts <<'__SELESAI__'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          __SELESAI__
+          cat > gradle.properties <<'__SELESAI__'
+          org.gradle.jvmargs=-Xmx2g
+          android.useAndroidX=false
+          __SELESAI__
+          cat > settings.gradle.kts <<'__SELESAI__'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "PembersihHP"
+          include(":app")
+          __SELESAI__
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PembersihHP
+          path: app/build/outputs/apk/debug/app-debug.apk
